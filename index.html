@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spyglass Contrast Checker Bookmarklet</title>
+    <style>
+        /* Base styles to replicate Tailwind's preflight */
+        html { line-height: 1.5; -webkit-text-size-adjust: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body { margin: 0; background-color: #F9FAFB; }
+        h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
+        button { background-color: transparent; background-image: none; border: none; padding: 0; }
+        button:focus { outline: 1px dotted; outline: 5px auto -webkit-focus-ring-color; }
+
+        /* Custom styles for the bookmarklet's UI to avoid interfering with host page */
+        #contrast-checker-container, #contrast-checker-container button, #contrast-checker-container input {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+        }
+        #contrast-checker-loupe {
+            position: fixed;
+            width: 150px;
+            height: 150px;
+            border-radius: 50%;
+            border: 3px solid #fff;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5), inset 0 0 0 2px #000;
+            display: none;
+            pointer-events: none;
+            z-index: 2147483647; /* Max z-index */
+            background-repeat: no-repeat;
+            image-rendering: pixelated; /* Ensures sharp pixels when zoomed */
+        }
+        body.picking-cursor, body.picking-cursor * {
+            cursor: crosshair !important;
+        }
+        body.element-picking-cursor, body.element-picking-cursor * {
+            cursor: pointer !important;
+        }
+        #drag-handle {
+            cursor: move;
+        }
+        .pass { color: #059669; } /* Emerald-600 */
+        .fail { color: #dc2626; } /* Red-600 */
+        .picking-active {
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.7); /* A nice blue glow */
+            transition: box-shadow 0.2s ease-in-out;
+            border-radius: 0.5rem;
+        }
+        .element-picker-hover-outline {
+            outline: 2px solid #3472D8 !important;
+            box-shadow: 0 0 10px rgba(52, 114, 216, 0.7) !important;
+            /* Ensure the outline is visible even if the element is small */
+            outline-offset: 2px;
+        }
+        
+        /* Page-specific styles */
+        #bookmarklet-link {
+            transition-property: transform;
+            transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+            transition-duration: 150ms;
+        }
+        #bookmarklet-link:hover {
+            transform: scale(1.05);
+            background-color: #1C3B8A;
+        }
+        #hover-link-test {
+            color: #60A5FA; /* Light Blue (Fails) */
+            text-decoration: underline;
+            font-weight: bold;
+        }
+        #hover-link-test:hover {
+            color: #1E40AF; /* Darker Blue (Passes) */
+        }
+
+        /* New utility classes for page content */
+        .page-container {
+            max-width: 56rem;
+            margin: 2rem auto;
+            padding: 1.5rem;
+        }
+        .card {
+            background-color: #ffffff;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        .text-center { text-align: center; }
+        .page-title { font-size: 1.875rem; font-weight: 700; margin-bottom: 1rem; }
+        .page-subtitle { color: #4B5563; margin-bottom: 1.5rem; }
+        .section-title { font-size: 1.25rem; font-weight: 600; margin-bottom: 0.5rem; }
+        .mb-6 { margin-bottom: 1.5rem; }
+        .mb-8 { margin-bottom: 2rem; }
+        .mt-2 { margin-top: 0.5rem; }
+        .ml-4 { margin-left: 1rem; }
+        .list { list-style-position: inside; color: #374151; margin-bottom: 1.5rem; }
+        .list li { margin-bottom: 0.5rem; }
+        .list-decimal { list-style-type: decimal; }
+        .list-disc { list-style-type: disc; }
+        .bookmarklet-code-area {
+            width: 100%;
+            height: 10rem;
+            padding: 0.5rem;
+            border: 1px solid #D1D5DB;
+            border-radius: 0.375rem;
+            background-color: #F9FAFB;
+            font-size: 0.875rem;
+        }
+        .playground-container { max-width: 56rem; margin: 2rem auto; padding: 1.5rem; }
+        .playground-title { font-size: 1.875rem; font-weight: 700; text-align: center; color: #1F2937; margin-bottom: 2rem; }
+        .playground-section-title { font-size: 1.25rem; font-weight: 600; margin-bottom: 1rem; border-bottom: 1px solid #E5E7EB; padding-bottom: 0.5rem; }
+        .grid-container { display: grid; gap: 1rem; }
+        .example-box { padding: 1rem; border-radius: 0.5rem; box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06); }
+        .gradient-bg { background: linear-gradient(to right, #000000, #FFFFFF); }
+        .image-bg {
+            background-image: url('https://picsum.photos/600/400');
+            background-size: cover;
+            background-position: center;
+        }
+
+        @media (min-width: 768px) {
+            .md-grid-cols-2 {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page-container card">
+        <h1 class="page-title text-center">Spyglass Contrast Checker Bookmarklet</h1>
+        <p class="page-subtitle text-center">Drag the button below to your bookmarks bar. Click it on any webpage to launch the tool.</p>
+        
+        <div class="text-center mb-6">
+             <a id="bookmarklet-link" href="#" style="display: inline-block; background-color: #1E40AF; color: #ffffff; font-weight: 700; padding: 0.75rem 1.5rem; border-radius: 0.5rem; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); text-decoration: none;">
+                  Spyglass Contrast Checker
+             </a>
+        </div>
+
+        <h2 class="section-title">How to Use:</h2>
+        <ol class="list list-decimal">
+            <li><strong>Install:</strong> Drag the blue button above to your browser's bookmarks bar.</li>
+            <li><strong>Launch:</strong> Go to any webpage and click the "Spyglass Contrast Checker" bookmark.</li>
+            <li><strong>Three Picker Modes:</strong>
+                <ul class="list list-disc ml-4">
+                    <li class="mt-2"><strong>Serial Picker:</strong> Click pixel-by-pixel to select foreground and background colors (always checks resting state).</li>
+                    <li class="mt-2"><strong>Element Picker:</strong> Use the "Resting/Hover" toggle to choose a state *before* activating the picker, then click an element to auto-populate its colors.</li>
+                    <li class="mt-2"><strong>Overlay Picker:</strong> Click a text element on a complex background (image or gradient) to analyze its contrast range. This checks the text against the lightest and darkest parts of its background, accounting for how responsive layouts can shift text.</li>
+                </ul>
+            </li>
+            <li class="mt-2"><strong>Review:</strong> Check the contrast ratio and WCAG compliance results.</li>
+            <li class="mt-2"><strong>Adjust:</strong> If a color fails, a suggestion appears. Click it to apply the accessible color, then use the Tweak panel to adjust manually. The Tweak panel now has a target ratio toggle.</li>
+        </ol>
+
+        <h2 class="section-title">Bookmarklet Code:</h2>
+        <p style="color: #4B5563; margin-bottom: 1rem; font-size: 0.875rem;">For manual installation, create a new bookmark and paste the following code into the URL field.</p>
+        <textarea id="bookmarklet-code" class="bookmarklet-code-area" readonly></textarea>
+    </div>
+
+    <!-- ===== NEW CONTENT FOR TESTING ===== -->
+    <div class="playground-container">
+        <h2 class="playground-title">Color Contrast Playground</h2>
+        
+        <div class="mb-8">
+            <h3 class="playground-section-title">Complex Backgrounds (for Overlay Picker)</h3>
+            <div class="grid-container md-grid-cols-2">
+                <div class="example-box gradient-bg">
+                    <p style="color: #888888; font-size: 24px; font-weight: bold; text-align: center;">Text over a gradient</p>
+                </div>
+                <div class="example-box image-bg">
+                    <p style="color: white; font-size: 24px; font-weight: bold; text-align: center;">Text over an image</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="mb-8">
+            <h3 class="playground-section-title">Good Contrast Examples</h3>
+            <div class="grid-container md-grid-cols-2">
+                 <div class="example-box" style="background-color: #1F2937;">
+                     <p style="color: #ffffff;">White text (#FFFFFF) on a dark gray background (#1f2937) is highly readable.</p>
+                 </div>
+                 <div class="example-box" style="background-color: #f3f4f6;">
+                     <p style="color: #1e40af; font-size: 1.125rem;">Dark blue text on a light gray background can be effective.</p>
+                 </div>
+                <div class="example-box" style="background-color: #ffffff;">
+                    <p style="color: #FFFFFF80; background-color: #000000;">Semi-transparent white on black (5.23:1 contrast).</p>
+                </div>
+            </div>
+        </div>
+
+        <div>
+            <h3 class="playground-section-title">Bad Contrast Examples</h3>
+            <div class="grid-container md-grid-cols-2">
+                <div class="example-box" style="background-color: #FEF08A;">
+                    <p style="color: #CA8A04;">Dark yellow text on a light yellow background is a common design mistake.</p>
+                </div>
+                 <div class="example-box" style="background-color: #EF4444;">
+                     <p style="color: #7F1D1D;">Dark red text on a medium red background causes vibration and is hard to read.</p>
+                 </div>
+                 <div class="example-box" style="background-color: #d1fae5;">
+                     <p style="color: #a7f3d0;">Light green on light green is nearly impossible to see.</p>
+                 </div>
+                <div class="example-box" style="background-color: #FFB3B3;">
+                    <p style="color: #00994D;">This mid-green on light-red is a tricky case for the suggestion logic to solve.</p>
+                </div>
+                <div class="example-box" style="background-color: #f3f4f6;">
+                    <p><a href="#" id="hover-link-test">Hover over this link to test picker</a></p>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- ===== END OF NEW CONTENT ===== -->
+
+<script>
+(function() {
+    const bookmarkletFunction = function() {
+        // --- PREVENT MULTIPLE RUNS ---
+        if (document.getElementById('contrast-checker-container')) {
+            return;
+        }
+
+        // --- STATE MANAGEMENT ---
+        const version = '1';
+        let isSerialPicking = false;
+        let isElementPicking = false;
+        let isAreaPicking = false;
+        let isPickingForeground = true;
+        let lastHoveredElement = null;
+        let loupe, screenshotCanvas, screenshotCtx, loupeSwatch;
+        let deviceScale = window.devicePixelRatio || 1;
+        let tweakTargetContrast = 4.5;
+        let hoverOverrideStyle = null;
+        let isCheckingHoverState = false;
+        
+        // --- HTML & CSS INJECTION ---
+        const checkerHTML = `
+            <div id="drag-handle" style="cursor: move; padding: 0.75rem; background-color: #F3F4F6; border-bottom: 1px solid #E5E7EB; border-top-left-radius: 0.5rem; border-top-right-radius: 0.5rem; flex-shrink: 0;">
+                <h3 style="font-weight: 700; font-size: 1.125rem; color: #1F2937;">Spyglass Contrast Checker (v${version})</h3>
+            </div>
+            <div id="checker-body" style="padding: 1rem; overflow-y: auto; flex-grow: 1;">
+                <div id="color-inputs-wrapper" style="display: flex; align-items: flex-end; gap: 0.5rem; margin-bottom: 1rem;">
+                    <!-- FG Section -->
+                    <div id="fg-container" style="flex-grow: 1;">
+                        <label for="fg-color" style="display: block; font-size: 0.875rem; font-weight: 500; color: #374151; margin-bottom: 0.25rem;">Foreground</label>
+                        <div style="display: flex; align-items: flex-end; gap: 0.5rem;">
+                            <input type="color" id="fg-swatch" value="#ffffff" style="width: 2rem; height: 2rem; border: 1px solid #D1D5DB; border-radius: 0.375rem; padding:0; appearance:none; background:none; flex-shrink: 0;">
+                            <div style="position: relative; flex-grow: 1; display: flex; align-items: flex-end; gap: 0.5rem;">
+                                <div id="fg-input-wrapper" style="flex-grow: 1; position: relative;">
+                                    <input type="text" id="fg-color" value="#FFFFFF" style="width: 100%; height: 2rem; padding: 0.25rem 2.25rem 0.25rem 0.5rem; border: 1px solid #D1D5DB; border-radius: 0.375rem; font-size: 0.875rem;">
+                                    <button id="copy-fg" title="Copy hex code" style="position: absolute; right: 0; top: 0; bottom: 0; width: 2.25rem; background: transparent; border: none; cursor: pointer; color: #6B7280; display: flex; align-items: center; justify-content: center;">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                                    </button>
+                                </div>
+                                <div id="fg-suggestion" style="display: none; cursor: pointer; align-items: center; gap: 0.125rem; flex-shrink: 0; flex-direction: column;">
+                                    <div id="fg-suggestion-swatch" style="width: 24px; height: 24px; border-radius: 0.375rem; border: 1px solid #D1D5DB; background-color: white;"></div>
+                                    <span id="fg-suggestion-label" style="font-weight: 500; color: #4B5563; font-size: 0.75rem; line-height: 1;">for 4.5:1</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- Swap Section -->
+                    <div style="flex-shrink: 0; padding-bottom: 0.25rem;">
+                         <button id="swap-colors-btn" title="Swap colors" style="background: none; border: none; padding: 0; cursor: pointer;">
+                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate(90deg);"><path d="M17 3v18M7 21V3M4 7l3-3 3 3M20 17l-3 3-3-3"/></svg>
+                         </button>
+                    </div>
+                    <!-- BG Section -->
+                    <div id="bg-container" style="flex-grow: 1;">
+                        <label for="bg-color" style="display: block; font-size: 0.875rem; font-weight: 500; color: #374151; margin-bottom: 0.25rem;">Background</label>
+                        <div style="display: flex; align-items: flex-end; gap: 0.5rem;">
+                            <input type="color" id="bg-swatch" value="#000000" style="width: 2rem; height: 2rem; border: 1px solid #D1D5DB; border-radius: 0.375rem; padding:0; appearance:none; background:none; flex-shrink: 0;">
+                            <div style="position: relative; flex-grow: 1; display: flex; align-items: flex-end; gap: 0.5rem;">
+                                <div id="bg-input-wrapper" style="position: relative; flex-grow: 1;">
+                                    <input type="text" id="bg-color" value="#000000" style="width: 100%; height: 2rem; padding: 0.25rem 2.25rem 0.25rem 0.5rem; border: 1px solid #D1D5DB; border-radius: 0.375rem; font-size: 0.875rem;">
+                                    <button id="copy-bg" title="Copy hex code" style="position: absolute; right: 0; top: 0; bottom: 0; width: 2.25rem; background: transparent; border: none; cursor: pointer; color: #6B7280; display: flex; align-items: center; justify-content: center;">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                                    </button>
+                                </div>
+                                 <div id="bg-suggestion" style="display: none; cursor: pointer; align-items: center; gap: 0.125rem; flex-shrink: 0; flex-direction: column;">
+                                    <div id="bg-suggestion-swatch" style="width: 24px; height: 24px; border-radius: 0.375rem; border: 1px solid #D1D5DB; background-color: white;"></div>
+                                    <span id="bg-suggestion-label" style="font-weight: 500; color: #4B5563; font-size: 0.75rem; line-height: 1;">for 4.5:1</span>
+                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <details id="tweak-panel" style="background-color: #F9FAFB; padding: 0.75rem; border-radius: 0.5rem; margin-bottom: 1rem;">
+                    <summary id="tweak-panel-header" style="cursor: pointer; font-weight: 600; font-size: 1rem; overflow: hidden; line-height: 1.6;">
+                        <button id="tweak-target-btn" title="Toggle target contrast for tweaks" style="float: right; background-color: #E5E7EB; color: #374151; font-size: 0.75rem; font-weight: 600; padding: 0.25rem 0.5rem; border-radius: 0.375rem; border: 1px solid #D1D5DB; cursor: pointer; margin-left: 0.5rem;">
+                            Target: 4.5:1
+                        </button>
+                        <span>Tweak Colors</span>
+                    </summary>
+                    <div style="display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.75rem; margin-top: 0.75rem; border-top: 1px solid #E5E7EB;">
+                        <div style="display: grid; grid-template-columns: 5rem 1fr; align-items: center; gap: 0.5rem;">
+                            <div style="font-weight: 500;">Foreground</div>
+                            <div id="fg-tweak-controls"></div>
+                        </div>
+                        <div style="display: grid; grid-template-columns: 5rem 1fr; align-items: center; gap: 0.5rem;">
+                            <div style="font-weight: 500;">Background</div>
+                            <div id="bg-tweak-controls"></div>
+                        </div>
+                    </div>
+                </details>
+
+                <div id="color-preview-area" style="padding: 1rem; border: 1px solid #D1D5DB; border-radius: 0.5rem; margin-bottom: 1rem; line-height: 1.5;">
+                    <h4 style="font-weight: 700; font-size: 1.125rem; margin: 0 0 0.5rem 0;">Preview Text</h4>
+                    <p style="font-size: 1rem; margin: 0 0 0.5rem 0;">The quick brown fox jumps over the lazy dog.</p>
+                    <p style="font-size: 19px; font-weight: 700; margin: 0;">The quick brown fox jumps over the lazy dog.</p>
+                </div>
+
+                <details id="contrast-details" style="background-color: #F9FAFB; padding: 0.75rem; border-radius: 0.5rem; margin-bottom: 1rem;">
+                    <summary id="contrast-summary" style="cursor: pointer; font-size: 1rem; font-weight: 600; overflow: hidden; line-height: 1.6;">
+                        <div style="float: right;">
+                            <span id="contrast-ratio-text" style="font-weight: 700; font-size: 1.25rem;">21.00</span>
+                            <span id="contrast-range-text" style="display: none; font-weight: 700; font-size: 1.25rem;">-</span>
+                        </div>
+                        <span>Contrast</span>
+                    </summary>
+                    <div id="contrast-details-content" style="margin-top: 0.75rem; border-top: 1px solid #E5E7EB; padding-top: 0.75rem;">
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem 1rem; font-size: 0.875rem;">
+                            <div>Normal Text (AA):</div><div id="status-aa-normal" style="font-weight: 700; text-align: right;">Pass</div>
+                            <div>Large Text (AA, 19px+&nbsp;bold):</div><div id="status-aa-large" style="font-weight: 700; text-align: right;">Pass</div>
+                            <div>Graphics (AA):</div><div id="status-aa-graphics" style="font-weight: 700; text-align: right;">Pass</div>
+                            <div>Normal Text (AAA):</div><div id="status-aaa-normal" style="font-weight: 700; text-align: right;">Pass</div>
+                            <div>Large Text (AAA, 19px+&nbsp;bold):</div><div id="status-aaa-large" style="font-weight: 700; text-align: right;">Pass</div>
+                        </div>
+                    </div>
+                </details>
+
+                <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
+                    <button id="activate-serial-picker-btn" title="Select foreground and background pixels one by one" style="flex-grow: 1; background-color: #1E40AF; color: white; font-weight: 700; padding: 0.5rem; border-radius: 0.5rem; border: none; cursor: pointer; transition: background-color 0.2s; line-height: 1.4;">
+                        Serial Picker<br><span style="font-size: 0.75rem;">(say cheese!)</span>
+                    </button>
+                    <div style="display: flex; flex-direction: column; flex-grow: 1; gap: 0.5rem;">
+                         <div style="display: flex; gap: 0.5rem; align-items: stretch;">
+                            <button id="activate-element-picker-btn" title="Select an element to get its text and background color" style="flex-grow: 1; background-color: #14873D; color: white; font-weight: 700; padding: 0.5rem; border-radius: 0.5rem; border: none; cursor: pointer; transition: background-color 0.2s; line-height: 1.4;">
+                                Element Picker
+                            </button>
+                            <button id="element-picker-mode-toggle" title="Toggle between checking resting and hover styles" style="width: 5rem; background-color: #166534; color: white; font-weight: 700; padding: 0.5rem; border-radius: 0.5rem; border: none; cursor: pointer; transition: background-color 0.2s; font-size: 0.875rem;">
+                                Resting
+                            </button>
+                        </div>
+                         <button id="activate-overlay-picker-btn" title="Select text on an image/gradient to find the contrast range" style="background-color: #5B21B6; color: white; font-weight: 700; padding: 0.5rem; border-radius: 0.5rem; border: none; cursor: pointer; transition: background-color 0.2s; line-height: 1.4;">
+                             Overlay Picker<br><span style="font-size: 0.75rem;">(say cheese!)</span>
+                         </button>
+                    </div>
+                </div>
+
+                <div id="picker-status" style="text-align: center; font-size: 0.875rem; color: #1D4ED8; font-weight: 600; display: none;">
+                    <!-- Status text will be inserted here -->
+                </div>
+
+                 <button id="close-checker-btn" style="width: 100%; background-color: #6B7280; color: white; font-weight: 700; padding: 0.5rem 1rem; border-radius: 0.5rem; margin-top: 0.75rem; border: none; cursor: pointer; transition: background-color 0.2s;">
+                     Close
+                 </button>
+            </div>
+            <div id="scroll-controls" style="display: none; position: absolute; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem;">
+                <button id="scroll-up-btn" title="Scroll to top" style="background-color: rgba(209, 213, 219, 0.7); border: 1px solid #9CA3AF; border-radius: 9999px; width: 2.5rem; height: 2.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer;"></button>
+                <button id="scroll-down-btn" title="Scroll to bottom" style="background-color: rgba(209, 213, 219, 0.7); border: 1px solid #9CA3AF; border-radius: 9999px; width: 2.5rem; height: 2.5rem; display: flex; align-items: center; justify-content: center; cursor: pointer;"></button>
+            </div>
+        `;
+        
+        const styleSheet = document.createElement("style");
+        // Using an array and join is safer for bookmarklet conversion than a single template literal
+        const styles = [
+            '#contrast-checker-container * { box-sizing: border-box; }',
+            '#contrast-checker-container h3, #contrast-checker-container h4, #contrast-checker-container label, #contrast-checker-container span, #contrast-checker-container div, #contrast-checker-container p { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; margin: 0; padding: 0; background: none; border: none; color: inherit; }',
+            '#contrast-checker-container button { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; font-size: 1rem; background-color: transparent; background-image: none; border: none; padding: 0; margin: 0; cursor: pointer; }',
+            '#contrast-checker-container input { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; font-size: 1rem; margin: 0; padding: 0; }',
+            '#contrast-checker-container details { display: block; }', 
+            '#contrast-checker-container summary { display: list-item !important; }', 
+
+            // Original Tool Styles (now more specific)
+            '#contrast-checker-container button:hover { opacity: 0.9; }',
+            '#contrast-checker-loupe-swatch { position: fixed; width: 30px; height: 30px; border: 2px solid #fff; box-shadow: 0 0 5px rgba(0,0,0,0.5); display: none; pointer-events: none; z-index: 2147483647; }',
+            '#contrast-checker-container .tweak-btn { background-color: #E5E7EB; border: 1px solid #D1D5DB; border-radius: 9999px; width: 1.5rem; height: 1.5rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; background-repeat: no-repeat; background-position: center; background-size: 12px 12px; padding: 0 !important; }',
+            '#contrast-checker-container .tweak-btn:hover { background-color: #D1D5DB; }',
+            '#contrast-checker-container #tweak-target-btn { float: right; background-color: #E5E7EB; color: #374151; font-size: 0.75rem !important; font-weight: 600; padding: 0.25rem 0.5rem !important; border-radius: 0.375rem; border: 1px solid #D1D5DB; cursor: pointer; margin-left: 0.5rem; }',
+            '#contrast-checker-container #tweak-target-btn:hover { background-color: #D1D5DB; }',
+            '#contrast-checker-loupe { position: fixed; width: 150px; height: 150px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 10px rgba(0,0,0,0.5), inset 0 0 0 2px #000; display: none; pointer-events: none; z-index: 2147483647; background-repeat: no-repeat; image-rendering: pixelated; }',
+            'body.picking-cursor, body.picking-cursor * { cursor: crosshair !important; }',
+            'body.element-picking-cursor, body.element-picking-cursor * { cursor: pointer !important; }',
+            '#contrast-checker-container #fg-suggestion:hover, #contrast-checker-container #bg-suggestion:hover { opacity: 0.8; }',
+            '#contrast-checker-container #swap-colors-btn svg { stroke: #6B7280 !important; }',
+            '#contrast-checker-container #swap-colors-btn:hover svg { stroke: #1F2937 !important; }',
+            '#contrast-checker-container #scroll-controls button { background-repeat: no-repeat; background-position: center; background-size: 20px 20px; }',
+            '#contrast-checker-container #scroll-controls button:hover { background-color: rgba(156, 163, 175, 0.7) !important; }',
+            '#contrast-checker-container .pass { color: #059669 !important; }',
+            '#contrast-checker-container .fail { color: #dc2626 !important; }',
+            '#contrast-checker-container .picking-active { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.7); transition: box-shadow 0.2s ease-in-out; border-radius: 0.5rem; }',
+            '.element-picker-hover-outline { outline: 2px solid #3472D8 !important; box-shadow: 0 0 10px rgba(52, 114, 216, 0.7) !important; outline-offset: 2px; }'
+        ].join(' ');
+        styleSheet.innerText = styles;
+        document.head.appendChild(styleSheet);
+
+        const container = document.createElement('div');
+        container.id = 'contrast-checker-container';
+        container.style.cssText = 'width: 26rem; background-color: white; border-radius: 0.5rem; border: 1px solid #E5E7EB; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -2px rgba(0,0,0,0.05); position:fixed; top:20px; left:20px; z-index: 2147483647; display: flex; flex-direction: column; max-height: calc(100vh - 40px);';
+        container.innerHTML = checkerHTML;
+        document.body.appendChild(container);
+        
+        loupe = document.createElement('div');
+        loupe.id = 'contrast-checker-loupe';
+        document.body.appendChild(loupe);
+        
+        loupeSwatch = document.createElement('div');
+        loupeSwatch.id = 'contrast-checker-loupe-swatch';
+        document.body.appendChild(loupeSwatch);
+
+
+        // --- DOM ELEMENT REFERENCES ---
+        const fgColorInput = document.getElementById('fg-color');
+        const bgColorInput = document.getElementById('bg-color');
+        const fgSwatch = document.getElementById('fg-swatch');
+        const bgSwatch = document.getElementById('bg-swatch');
+        const serialPickerBtn = document.getElementById('activate-serial-picker-btn');
+        const elementPickerBtn = document.getElementById('activate-element-picker-btn');
+        const overlayPickerBtn = document.getElementById('activate-overlay-picker-btn');
+        const modeToggleBtn = document.getElementById('element-picker-mode-toggle');
+        const pickerStatus = document.getElementById('picker-status');
+        const closeBtn = document.getElementById('close-checker-btn');
+        const fgContainer = document.getElementById('fg-container');
+        const bgContainer = document.getElementById('bg-container');
+        const copyFgBtn = document.getElementById('copy-fg');
+        const copyBgBtn = document.getElementById('copy-bg');
+        const fgSuggestionBox = document.getElementById('fg-suggestion');
+        const bgSuggestionBox = document.getElementById('bg-suggestion');
+        const fgSuggestionSwatch = document.getElementById('fg-suggestion-swatch');
+        const bgSuggestionSwatch = document.getElementById('bg-suggestion-swatch');
+        const fgSuggestionLabel = document.getElementById('fg-suggestion-label');
+        const bgSuggestionLabel = document.getElementById('bg-suggestion-label');
+        const previewArea = document.getElementById('color-preview-area');
+        const swapBtn = document.getElementById('swap-colors-btn');
+        const checkerBody = document.getElementById('checker-body');
+        const scrollControls = document.getElementById('scroll-controls');
+        const scrollUpBtn = document.getElementById('scroll-up-btn');
+        const scrollDownBtn = document.getElementById('scroll-down-btn');
+        const fgInputWrapper = document.getElementById('fg-input-wrapper');
+        const bgInputWrapper = document.getElementById('bg-input-wrapper');
+        const tweakPanel = document.getElementById('tweak-panel');
+        const tweakTargetBtn = document.getElementById('tweak-target-btn');
+        const contrastSummary = document.getElementById('contrast-summary');
+        const contrastRatioText = document.getElementById('contrast-ratio-text');
+        const contrastRangeText = document.getElementById('contrast-range-text');
+
+
+        let resizeObserver;
+
+        // --- HELPER & LOGIC FUNCTIONS ---
+        function loadScript(src, id, callback) {
+            const existingScript = document.getElementById(id);
+            if (existingScript) {
+                existingScript.remove();
+            }
+            
+            const old_html2canvas = window.html2canvas;
+            
+            let script = document.createElement('script');
+            script.id = id;
+            script.src = src;
+            script.onload = () => {
+                const our_h2c = window.html2canvas;
+                if (old_html2canvas) {
+                    window.html2canvas = old_html2canvas;
+                } else {
+                    try { delete window.html2canvas; } catch(e) { window.html2canvas = undefined; }
+                }
+                callback(our_h2c);
+            };
+            script.onerror = () => {
+                console.error('Spyglass Error: Could not load html2canvas script.');
+                if (old_html2canvas) window.html2canvas = old_html2canvas; // Restore on error too
+                stopAllPickers();
+                alert('Could not load a required script. Please check your network connection.');
+            }
+            document.head.appendChild(script);
+        }
+        
+        function hexToRgba(hex) {
+            let result;
+            if (hex.length === 9) { // RRGGBBAA
+                result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+                return result ? { r: parseInt(result[1], 16), g: parseInt(result[2], 16), b: parseInt(result[3], 16), a: parseInt(result[4], 16) / 255 } : null;
+            } else { // RRGGBB or RGB
+                 hex = hex.replace(/^#?([a-f\d])([a-f\d])([a-f\d])$/i, (m, r, g, b) => r + r + g + g + b + b);
+                 result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+                 return result ? { r: parseInt(result[1], 16), g: parseInt(result[2], 16), b: parseInt(result[3], 16), a: 1 } : null;
+            }
+        }
+
+        function rgbaStringToHex(rgba) {
+            const parts = rgba.substring(rgba.indexOf('(') + 1, rgba.lastIndexOf(')')).split(/,\s*/);
+            if(parts.length < 3) return '#000000';
+            const r = parseInt(parts[0]), g = parseInt(parts[1]), b = parseInt(parts[2]);
+            let a = 1;
+            if (parts.length === 4) a = parseFloat(parts[3]);
+            
+            let alphaHex = Math.round(a * 255).toString(16).padStart(2, '0').toUpperCase();
+            if (alphaHex === 'FF') return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
+            return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}${alphaHex}`;
+        }
+
+        function rgbToHex(r, g, b) {
+            return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase();
+        }
+
+        function blendRgb(fgRgba, bgRgb) {
+            const a = fgRgba.a;
+            return {
+                r: Math.round((fgRgba.r * a) + (bgRgb.r * (1 - a))),
+                g: Math.round((fgRgba.g * a) + (bgRgb.g * (1 - a))),
+                b: Math.round((fgRgba.b * a) + (bgRgb.b * (1 - a))),
+            };
+        }
+        
+        function getLuminance(r, g, b) {
+            const a = [r, g, b].map(v => {
+                v /= 255;
+                return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+            });
+            return a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
+        }
+
+        function getContrast(rgb1, rgb2) {
+            const lum1 = getLuminance(rgb1.r, rgb1.g, rgb1.b);
+            const lum2 = getLuminance(rgb2.r, rgb2.g, rgb2.b);
+            const brightest = Math.max(lum1, lum2);
+            const darkest = Math.min(lum1, lum2);
+            return (brightest + 0.05) / (darkest + 0.05);
+        }
+
+        function getElementBackgroundColor(element) {
+            let el = element;
+            while (el) {
+                const style = window.getComputedStyle(el);
+                const bgColor = style.backgroundColor;
+                if (bgColor && bgColor !== 'rgba(0, 0, 0, 0)' && bgColor !== 'transparent') {
+                    return bgColor;
+                }
+                if (el.tagName === 'BODY' || el.tagName === 'HTML') {
+                    return 'rgba(255, 255, 255, 1)';
+                }
+                el = el.parentElement;
+            }
+            return 'rgba(255, 255, 255, 1)'; // Fallback
+        }
+
+        function updateScrollButtonsVisibility() {
+            if (checkerBody.scrollHeight > checkerBody.clientHeight) {
+                scrollControls.style.display = 'flex';
+            } else {
+                scrollControls.style.display = 'none';
+            }
+        }
+
+        function updateUI(isRange = false, rangeData = {}) {
+            const fgHexWithAlpha = fgColorInput.value.trim().toUpperCase();
+            
+            if (isRange) {
+                contrastRatioText.style.display = 'none';
+                contrastRangeText.style.display = 'inline';
+                
+                const fgRgba = hexToRgba(fgHexWithAlpha);
+                fgSwatch.value = rgbToHex(fgRgba.r, fgRgba.g, fgRgba.b);
+                bgSwatch.value = '#888888'; // Neutral gray for swatch
+                bgColorInput.value = '#COMPLEX';
+                
+                const gradientStops = generateGradientStopsFromImageData(fgRgba, rangeData.pixelData);
+                const gradientString = `linear-gradient(to right, ${gradientStops[0]} 0%, ${gradientStops[0]} 8%, ${gradientStops[1]} 23%, ${gradientStops[1]} 31%, ${gradientStops[2]} 46%, ${gradientStops[2]} 54%, ${gradientStops[3]} 69%, ${gradientStops[3]} 77%, ${gradientStops[4]} 92%, ${gradientStops[4]} 100%)`;
+                
+                previewArea.style.background = gradientString;
+                previewArea.style.color = fgHexWithAlpha;
+
+                contrastRangeText.textContent = `${rangeData.worst.toFixed(2)} - ${rangeData.best.toFixed(2)}`;
+                
+                const contrastForPassFail = rangeData.worst;
+                contrastRangeText.style.color = contrastForPassFail < 4.5 ? '#dc2626' : '#059669';
+
+                const results = {
+                    'aa-normal': contrastForPassFail >= 4.5, 'aa-large': contrastForPassFail >= 3, 'aa-graphics': contrastForPassFail >= 3,
+                    'aaa-normal': contrastForPassFail >= 7, 'aaa-large': contrastForPassFail >= 4.5
+                };
+
+                for (const key in results) {
+                    const el = document.getElementById(`status-${key}`);
+                    el.textContent = results[key] ? 'Pass' : 'Fail';
+                    el.className = results[key] ? 'pass' : 'fail';
+                }
+
+                fgSuggestionBox.style.display = 'none';
+                bgSuggestionBox.style.display = 'none';
+                tweakPanel.style.display = 'none';
+
+                setTimeout(updateScrollButtonsVisibility, 50);
+                return; // Exit here for range mode
+            }
+            
+            tweakPanel.style.display = 'block';
+
+            contrastRatioText.style.display = 'inline';
+            contrastRangeText.style.display = 'none';
+
+            const bgHexWithAlpha = bgColorInput.value.trim().toUpperCase();
+            const fgRgba = hexToRgba(fgHexWithAlpha);
+            const bgRgba = hexToRgba(bgHexWithAlpha);
+
+            if (!fgRgba || !bgRgba) return;
+            
+            fgSwatch.value = rgbToHex(fgRgba.r, fgRgba.g, fgRgba.b);
+            bgSwatch.value = rgbToHex(bgRgba.r, bgRgba.g, bgRgba.b);
+
+            const blendedFgRgb = blendRgb(fgRgba, bgRgba);
+            
+            previewArea.style.background = ''; // Clear any gradient
+            previewArea.style.backgroundColor = rgbToHex(bgRgba.r, bgRgba.g, bgRgba.b);
+            previewArea.style.color = rgbToHex(blendedFgRgb.r, blendedFgRgb.g, blendedFgRgb.b);
+
+            const contrast = getContrast(blendedFgRgb, bgRgba);
+            
+            contrastRatioText.textContent = contrast.toFixed(2);
+            contrastRatioText.style.color = contrast < 4.5 ? '#dc2626' : '#059669';
+            
+            const results = {
+                'aa-normal': contrast >= 4.5, 'aa-large': contrast >= 3, 'aa-graphics': contrast >= 3,
+                'aaa-normal': contrast >= 7, 'aaa-large': contrast >= 4.5
+            };
+            
+            for (const key in results) {
+                const el = document.getElementById(`status-${key}`);
+                el.textContent = results[key] ? 'Pass' : 'Fail';
+                el.className = results[key] ? 'pass' : 'fail';
+            }
+
+            // --- Suggestion Logic ---
+            const xIconSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+
+            if (contrast < tweakTargetContrast) {
+                fgSuggestionBox.style.display = 'flex';
+                bgSuggestionBox.style.display = 'flex';
+                
+                fgSuggestionLabel.textContent = `for ${tweakTargetContrast}:1`;
+                bgSuggestionLabel.textContent = `for ${tweakTargetContrast}:1`;
+
+                const fgSuggestionHex = adjustLuminance(fgHexWithAlpha, tweakTargetContrast, bgHexWithAlpha);
+                const newFgContrast = getContrast(hexToRgba(fgSuggestionHex), bgRgba);
+                
+                fgSuggestionBox.querySelector('span').style.display = 'block';
+                if (newFgContrast >= tweakTargetContrast) {
+                    fgSuggestionSwatch.style.backgroundColor = fgSuggestionHex;
+                    fgSuggestionSwatch.innerHTML = '';
+                    fgSuggestionBox.style.cursor = 'pointer';
+                    fgSuggestionBox.dataset.hex = fgSuggestionHex;
+                    fgSuggestionBox.title = `Apply ${fgSuggestionHex}`;
+                } else {
+                    fgSuggestionBox.querySelector('span').style.display = 'none';
+                    fgSuggestionSwatch.style.backgroundColor = '#FFFFFF';
+                    fgSuggestionSwatch.innerHTML = xIconSVG;
+                    fgSuggestionBox.style.cursor = 'not-allowed';
+                    fgSuggestionBox.dataset.hex = '';
+                    fgSuggestionBox.title = 'Cannot find a passing color';
+                }
+
+                const bgSuggestionHex = adjustLuminance(bgHexWithAlpha, tweakTargetContrast, fgHexWithAlpha);
+                const suggestedBgRgb = hexToRgba(bgSuggestionHex);
+                const blendedFgOnNewBg = blendRgb(fgRgba, suggestedBgRgb);
+                const newBgContrast = getContrast(blendedFgOnNewBg, suggestedBgRgb);
+
+
+                bgSuggestionBox.querySelector('span').style.display = 'block';
+                if (newBgContrast >= tweakTargetContrast) {
+                    bgSuggestionSwatch.style.backgroundColor = bgSuggestionHex;
+                    bgSuggestionSwatch.innerHTML = '';
+                    bgSuggestionBox.style.cursor = 'pointer';
+                    bgSuggestionBox.dataset.hex = bgSuggestionHex;
+                    bgSuggestionBox.title = `Apply ${bgSuggestionHex}`;
+                } else {
+                    bgSuggestionBox.querySelector('span').style.display = 'none';
+                    bgSuggestionSwatch.style.backgroundColor = '#FFFFFF';
+                    bgSuggestionSwatch.innerHTML = xIconSVG;
+                    bgSuggestionBox.style.cursor = 'not-allowed';
+                    bgSuggestionBox.dataset.hex = '';
+                    bgSuggestionBox.title = 'Cannot find a passing color';
+                }
+            } else {
+                fgSuggestionBox.style.display = 'none';
+                bgSuggestionBox.style.display = 'none';
+            }
+            setTimeout(updateScrollButtonsVisibility, 50);
+        }
+
+        // --- PICKER EVENT HANDLERS (SEPARATED FOR CLARITY) ---
+
+        // Element Picker: HOVER mode handlers
+        function handleHoverPickerMouseMove(e) {
+            const target = e.target;
+            if (target === lastHoveredElement || container.contains(target)) return;
+            if (lastHoveredElement) lastHoveredElement.classList.remove('element-picker-hover-outline');
+            if (target && target.classList) {
+                target.classList.add('element-picker-hover-outline');
+                lastHoveredElement = target;
+            }
+        }
+        
+        // Element Picker: RESTING mode handlers
+        function handleRestingPickerMouseMove(e) {
+            container.style.visibility = 'hidden';
+            if (hoverOverrideStyle) hoverOverrideStyle.disabled = true;
+            const target = document.elementFromPoint(e.clientX, e.clientY);
+            if (hoverOverrideStyle) hoverOverrideStyle.disabled = false;
+            container.style.visibility = 'visible';
+        
+            if (target === lastHoveredElement || container.contains(target)) return;
+            if (lastHoveredElement) lastHoveredElement.classList.remove('element-picker-hover-outline');
+            if (target && target.classList) {
+                target.classList.add('element-picker-hover-outline');
+                lastHoveredElement = target;
+            }
+        }
+        
+        function handleElementPickerMouseClick(e) {
+            let target;
+            if (isAreaPicking) { // Overlay picker always uses resting logic to find target
+                 container.style.visibility = 'hidden';
+                 if (hoverOverrideStyle) hoverOverrideStyle.disabled = true;
+                 target = document.elementFromPoint(e.clientX, e.clientY);
+                 if (hoverOverrideStyle) hoverOverrideStyle.disabled = false;
+                 container.style.visibility = 'visible';
+            } else if (isCheckingHoverState) {
+                target = e.target;
+            } else {
+                container.style.visibility = 'hidden';
+                if (hoverOverrideStyle) hoverOverrideStyle.disabled = true;
+                target = document.elementFromPoint(e.clientX, e.clientY);
+                if (hoverOverrideStyle) hoverOverrideStyle.disabled = false;
+                container.style.visibility = 'visible';
+            }
+
+            if (container.contains(target)) return;
+            
+            e.preventDefault(); 
+            e.stopPropagation();
+
+            if (!target) return;
+
+            const computedStyle = window.getComputedStyle(target);
+            const fgColor = computedStyle.color;
+
+            if (isAreaPicking) {
+                pickerStatus.textContent = 'Analyzing...';
+                const originalColor = target.style.color;
+                target.style.color = 'transparent';
+                container.style.visibility = 'hidden';
+
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', 'spyglass-h2c', (html2canvas) => {
+                            if (!html2canvas) { stopAllPickers(); return; }
+                            const options = {
+                                scale: deviceScale,
+                                x: window.scrollX,
+                                y: window.scrollY,
+                                width: window.innerWidth,
+                                height: window.innerHeight,
+                                useCORS: true,
+                                logging: false
+                            };
+                            console.log('Spyglass Debug: Capturing screen with these options:', options);
+                            html2canvas(document.documentElement, options).then(canvas => {
+                                target.style.color = originalColor;
+                                container.style.visibility = 'visible';
+                                
+                                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                                const rect = target.getBoundingClientRect();
+                                const imageData = ctx.getImageData(rect.left * deviceScale, rect.top * deviceScale, rect.width * deviceScale, rect.height * deviceScale);
+                                const data = imageData.data;
+                                
+                                const fgRgba = hexToRgba(rgbaStringToHex(fgColor));
+                                let minContrast = 21, maxContrast = 1;
+
+                                for (let i = 0; i < data.length; i += 4) {
+                                    const bgPixelRgb = { r: data[i], g: data[i+1], b: data[i+2] };
+                                    const currentContrast = getContrast(fgRgba, bgPixelRgb);
+                                    if (currentContrast < minContrast) minContrast = currentContrast;
+                                    if (currentContrast > maxContrast) maxContrast = currentContrast;
+                                }
+                                
+                                const worstColor = findColorForContrast(fgRgba, data, 'min');
+                                const bestColor = findColorForContrast(fgRgba, data, 'max');
+
+                                fgColorInput.value = rgbaStringToHex(fgColor);
+                                bgColorInput.value = '#COMPLEX';
+                                
+                                updateUI(true, { worst: minContrast, best: maxContrast, worstColor: rgbToHex(worstColor.r, worstColor.g, worstColor.b), bestColor: rgbToHex(bestColor.r, bestColor.g, bestColor.b), pixelData: data });
+                                stopAllPickers(true);
+                            }).catch(err => {
+                                target.style.color = originalColor;
+                                container.style.visibility = 'visible';
+                                console.error('Spyglass Error: Overlay analysis failed.', err);
+                                alert('Sorry, Spyglass could not analyze this element.\n\nThis can happen on pages with cross-origin images, iframes, or images that failed to load.');
+                                stopAllPickers();
+                            });
+                        });
+                    });
+                });
+            } else {
+                const bgColor = getElementBackgroundColor(target);
+                fgColorInput.value = rgbaStringToHex(fgColor);
+                bgColorInput.value = rgbaStringToHex(bgColor);
+                stopAllPickers();
+            }
+        }
+        
+        function startSerialPicking() {
+            if (isSerialPicking || isElementPicking) {
+                stopAllPickers(); 
+                return;
+            }
+            
+            serialPickerBtn.textContent = 'Loading...';
+            serialPickerBtn.disabled = true;
+            elementPickerBtn.disabled = true;
+            overlayPickerBtn.disabled = true;
+            modeToggleBtn.disabled = true;
+
+            const html2canvasURL = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+            loadScript(html2canvasURL, 'spyglass-h2c', (html2canvas) => {
+                if (!html2canvas) { stopAllPickers(); return; }
+                const tempStyle = document.createElement('style');
+                tempStyle.innerText = `* { pointer-events: none !important; }`;
+                document.head.appendChild(tempStyle);
+
+                container.style.visibility = 'hidden';
+
+                requestAnimationFrame(() => { 
+                    requestAnimationFrame(() => { 
+                        const options = {
+                            scale: deviceScale,
+                            x: window.scrollX,
+                            y: window.scrollY,
+                            width: window.innerWidth,
+                            height: window.innerHeight,
+                            useCORS: true,
+                            logging: false
+                        };
+                        console.log('Spyglass Debug: Capturing screen with these options:', options);
+                        html2canvas(document.documentElement, options).then(canvas => {
+                            tempStyle.remove();
+                            container.style.visibility = 'visible';
+                            screenshotCanvas = canvas;
+                            screenshotCtx = canvas.getContext('2d', { willReadFrequently: true });
+                            
+                            const zoom = 10;
+                            loupe.style.backgroundImage = `url(${canvas.toDataURL()})`;
+                            loupe.style.backgroundSize = `${canvas.width / deviceScale * zoom}px ${canvas.height / deviceScale * zoom}px`;
+
+                            isSerialPicking = true;
+                            document.body.classList.add('picking-cursor');
+                            serialPickerBtn.textContent = 'Cancel';
+                            serialPickerBtn.disabled = false;
+                            elementPickerBtn.disabled = false;
+                            overlayPickerBtn.disabled = false;
+                            modeToggleBtn.disabled = false;
+                            pickerStatus.textContent = 'Click to select Foreground color... (or press Esc to cancel)';
+                            pickerStatus.style.display = 'block';
+                            loupe.style.display = 'block';
+                            loupeSwatch.style.display = 'block';
+                            fgContainer.classList.add('picking-active');
+                            document.addEventListener('mousemove', handleSerialPickerMouseMove);
+                            document.addEventListener('click', handleSerialPickerMouseClick, true);
+                            document.addEventListener('keydown', handleEscapeKey); 
+                        }).catch(e => {
+                            tempStyle.remove();
+                            container.style.visibility = 'visible';
+                            console.error('Spyglass Error: Canvas could not be generated.', e);
+                            alert('Sorry, Spyglass could not take a screenshot.\n\nThis can happen on pages with cross-origin images, iframes, or images that failed to load.');
+                            stopAllPickers();
+                        });
+                    });
+                });
+            });
+        }
+
+        function startElementPicking(isAreaMode = false) {
+             if (isElementPicking || isSerialPicking) {
+                stopAllPickers(); return;
+            }
+
+            if (isAreaMode || !isCheckingHoverState) {
+                hoverOverrideStyle = document.createElement('style');
+                hoverOverrideStyle.id = 'spyglass-hover-override';
+                hoverOverrideStyle.innerText = `* { pointer-events: none !important; }`;
+                document.head.appendChild(hoverOverrideStyle);
+            }
+
+            isElementPicking = true;
+            isAreaPicking = isAreaMode;
+            
+            if(isAreaMode) {
+                overlayPickerBtn.innerHTML = 'Cancel<br><span style="font-size: 0.75rem;">(say cheese!)</span>';
+            } else {
+                elementPickerBtn.textContent = 'Cancel';
+            }
+            pickerStatus.textContent = 'Hover and click an element... (or press Esc to cancel)';
+            pickerStatus.style.display = 'block';
+            document.body.classList.add('element-picking-cursor');
+
+            const moveHandler = (isAreaMode || !isCheckingHoverState) ? handleRestingPickerMouseMove : handleHoverPickerMouseMove;
+            document.addEventListener('mousemove', moveHandler);
+            document.addEventListener('click', handleElementPickerMouseClick, true);
+            document.addEventListener('keydown', handleEscapeKey);
+        }
+
+        function stopAllPickers(skipUpdate) {
+            document.removeEventListener('keydown', handleEscapeKey); 
+
+            if (isSerialPicking) {
+                isSerialPicking = false;
+                document.body.classList.remove('picking-cursor');
+                serialPickerBtn.innerHTML = 'Serial Picker<br><span style="font-size: 0.75rem;">(say cheese!)</span>';
+                loupe.style.display = 'none';
+                loupeSwatch.style.display = 'none';
+                document.removeEventListener('mousemove', handleSerialPickerMouseMove);
+                document.removeEventListener('click', handleSerialPickerMouseClick, true);
+            }
+            
+            if (isElementPicking) {
+                isElementPicking = false;
+                isAreaPicking = false;
+                elementPickerBtn.textContent = 'Element Picker';
+                overlayPickerBtn.innerHTML = 'Overlay Picker<br><span style="font-size: 0.75rem;">(say cheese!)</span>';
+                if(lastHoveredElement) lastHoveredElement.classList.remove('element-picker-hover-outline');
+                
+                document.body.classList.remove('element-picking-cursor');
+                document.removeEventListener('mousemove', handleHoverPickerMouseMove);
+                document.removeEventListener('mousemove', handleRestingPickerMouseMove);
+                document.removeEventListener('click', handleElementPickerMouseClick, true);
+
+                if (hoverOverrideStyle) {
+                    hoverOverrideStyle.remove();
+                    hoverOverrideStyle = null;
+                }
+            }
+
+            serialPickerBtn.disabled = false;
+            elementPickerBtn.disabled = false;
+            overlayPickerBtn.disabled = false;
+            modeToggleBtn.disabled = false;
+            pickerStatus.style.display = 'none';
+            isPickingForeground = true; 
+            fgContainer.classList.remove('picking-active');
+            bgContainer.classList.remove('picking-active');
+            if (skipUpdate !== true) {
+                updateUI();
+            }
+        }
+
+        function handleEscapeKey(e) {
+            if (e.key === 'Escape') {
+                stopAllPickers();
+            }
+        }
+
+        function copyToClipboard(element, button) {
+            element.select();
+            document.execCommand('copy');
+
+            const copiedSpan = document.createElement('span');
+            copiedSpan.textContent = 'Copied!';
+            copiedSpan.style.cssText = 'position: absolute; right: 2.25rem; top: 50%; transform: translateY(-50%); background-color: white; padding: 0.1rem 0.4rem; border-radius: 0.25rem; color: #059669; font-weight: 600; font-size: 0.875rem; white-space: nowrap; pointer-events: none;';
+            
+            button.parentElement.appendChild(copiedSpan);
+
+            setTimeout(() => {
+                copiedSpan.remove();
+            }, 1500);
+        }
+        
+        function handleSerialPickerMouseMove(e) {
+            if (!isSerialPicking) return;
+            if (container.contains(e.target)) {
+                loupe.style.display = 'none';
+                loupeSwatch.style.display = 'none';
+                return;
+            }
+            loupe.style.display = 'block';
+            loupeSwatch.style.display = 'block';
+
+            const x = e.clientX;
+            const y = e.clientY;
+            loupe.style.left = `${x - 75}px`;
+            loupe.style.top = `${y - 75}px`;
+            const zoom = 10;
+            const bgPosX = x * zoom - 75;
+            const bgPosY = y * zoom - 75;
+
+            loupe.style.backgroundPosition = `-${bgPosX}px -${bgPosY}px`;
+            
+            const pixelX = x * deviceScale;
+            const pixelY = y * deviceScale;
+            const pixel = screenshotCtx.getImageData(pixelX, pixelY, 1, 1).data;
+            const color = rgbToHex(pixel[0], pixel[1], pixel[2]);
+            loupeSwatch.style.backgroundColor = color;
+            loupeSwatch.style.left = `${x + 75 + 10}px`;
+            loupeSwatch.style.top = `${y - 15}px`;
+        }
+        
+        function handleSerialPickerMouseClick(e) {
+            if (!isSerialPicking) return;
+            if (container.contains(e.target)) return;
+            
+            e.preventDefault(); 
+            e.stopPropagation();
+            const x = e.clientX, y = e.clientY;
+            const pixelX = x * deviceScale, pixelY = y * deviceScale;
+            const pixel = screenshotCtx.getImageData(pixelX, pixelY, 1, 1).data;
+            const color = rgbToHex(pixel[0], pixel[1], pixel[2]);
+
+            if (isPickingForeground) {
+                fgColorInput.value = color;
+                pickerStatus.textContent = 'Click to select Background color... (or press Esc to cancel)';
+                isPickingForeground = false;
+                fgContainer.classList.remove('picking-active');
+                bgContainer.classList.add('picking-active');
+            } else {
+                bgColorInput.value = color;
+                stopAllPickers();
+            }
+            updateUI();
+        }
+
+        // --- LOCAL EVENT LISTENERS ---
+        fgColorInput.addEventListener('input', () => { fgSwatch.value = fgColorInput.value; updateUI(); });
+        bgColorInput.addEventListener('input', () => { bgSwatch.value = bgColorInput.value; updateUI(); });
+        fgSwatch.addEventListener('input', () => { fgColorInput.value = fgSwatch.value.toUpperCase(); updateUI(); });
+        bgSwatch.addEventListener('input', () => { bgColorInput.value = bgSwatch.value.toUpperCase(); updateUI(); });
+        serialPickerBtn.addEventListener('click', startSerialPicking);
+        elementPickerBtn.addEventListener('click', () => startElementPicking(false));
+        overlayPickerBtn.addEventListener('click', () => {
+             startElementPicking(true);
+        });
+        modeToggleBtn.addEventListener('click', () => {
+            isCheckingHoverState = !isCheckingHoverState;
+            modeToggleBtn.textContent = isCheckingHoverState ? 'Hover' : 'Resting';
+            modeToggleBtn.style.backgroundColor = isCheckingHoverState ? '#EA580C' : '#166534'; // Orange-600 / Green-800
+        });
+        closeBtn.addEventListener('click', () => { stopAllPickers(); container.remove(); loupe.remove(); loupeSwatch.remove();});
+        copyFgBtn.addEventListener('click', () => copyToClipboard(fgColorInput, copyFgBtn));
+        copyBgBtn.addEventListener('click', () => copyToClipboard(bgColorInput, copyBgBtn));
+        swapBtn.addEventListener('click', () => { const temp = fgColorInput.value; fgColorInput.value = bgColorInput.value; bgColorInput.value = temp; updateUI(); });
+        fgSuggestionBox.addEventListener('click', () => { const hex = fgSuggestionBox.dataset.hex; if(hex){ fgColorInput.value = hex; updateUI(); } });
+        bgSuggestionBox.addEventListener('click', () => { const hex = bgSuggestionBox.dataset.hex; if(hex){ bgColorInput.value = hex; updateUI(); } });
+        tweakTargetBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            tweakTargetContrast = tweakTargetContrast === 4.5 ? 3 : 4.5;
+            tweakTargetBtn.textContent = `Target: ${tweakTargetContrast}:1`;
+            updateUI();
+        });
+        scrollUpBtn.addEventListener('click', () => checkerBody.scrollTop = 0);
+        scrollDownBtn.addEventListener('click', () => checkerBody.scrollTop = checkerBody.scrollHeight);
+        const dragHandle = document.getElementById('drag-handle');
+        let isDragging = false, offsetX, offsetY;
+        dragHandle.addEventListener('mousedown', (e) => { isDragging = true; offsetX = e.clientX - container.offsetLeft; offsetY = e.clientY - container.offsetTop; document.body.style.userSelect = 'none'; });
+        document.addEventListener('mousemove', (e) => { if (isDragging) { if(e.buttons !== 1){ isDragging = false; return; } container.style.left = `${e.clientX - offsetX}px`; container.style.top = `${e.clientY - offsetY}px`; } });
+        document.addEventListener('mouseup', () => { isDragging = false; document.body.style.userSelect = ''; });
+
+        function findColorForContrast(fgRgba, pixelData, type) {
+             let targetContrast = (type === 'min') ? 21 : 1;
+             let foundRgb = {r:0, g:0, b:0};
+             for (let i = 0; i < pixelData.length; i += 4) {
+                 const bgPixelRgb = { r: pixelData[i], g: pixelData[i+1], b: pixelData[i+2] };
+                 const currentContrast = getContrast(fgRgba, bgPixelRgb);
+                 if (type === 'min' && currentContrast < targetContrast) {
+                     targetContrast = currentContrast;
+                     foundRgb = bgPixelRgb;
+                 } else if (type === 'max' && currentContrast > targetContrast) {
+                     targetContrast = currentContrast;
+                     foundRgb = bgPixelRgb;
+                 }
+             }
+             return foundRgb;
+        }
+
+        function createTweakControls(tweakContainer, colorInput) {
+            tweakContainer.innerHTML = '';
+            tweakContainer.style.display = 'flex';
+            tweakContainer.style.justifyContent = 'space-around';
+            tweakContainer.style.alignItems = 'center';
+
+            const minusIcon = `data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMiIgaGVpZHRoPSIxMiIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiMzNzQxNTEiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2EtbGluZWpvaW49InJvdW5kIj48bGluZSB4MT0iNSIgeTE9IjEyIiB4Mj0iMTkiIHkyPSIxMiI+PC9saW5lPjwvc3ZnPg==`;
+            const plusIcon = `data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMiIgaGVpZHRoPSIxMiIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiMzNzQxNTEiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48bGluZSB4MT0iMTIiIHkxPSI1IiB4Mj0iMTIiIHkyPSIxOSI+PC9saW5lPjxsaW5lIHgxPSI1IiB5MT0iMTIiIHgyPSIxOSIgeTI9IjEyIj48L2xpbmU+PC9zdmc+`;
+
+
+            ['r', 'g', 'b'].forEach(channel => {
+                const group = document.createElement('div');
+                group.style.display = 'flex';
+                group.style.alignItems = 'center';
+                group.style.gap = '0.25rem';
+
+                const minusBtn = document.createElement('button');
+                minusBtn.className = 'tweak-btn';
+                minusBtn.style.backgroundImage = `url('${minusIcon}')`;
+                minusBtn.setAttribute('aria-label', `Decrease ${channel.toUpperCase()}`);
+                minusBtn.onclick = () => smartTweakColor(colorInput, channel, -5);
+                
+                const label = document.createElement('span');
+                label.textContent = channel.toUpperCase();
+                label.style.fontWeight = '700';
+                label.style.width = '1rem';
+                label.style.textAlign = 'center';
+                if (channel === 'r') label.style.color = '#dc2626';
+                if (channel === 'g') label.style.color = '#16a34a';
+                if (channel === 'b') label.style.color = '#2563eb';
+                
+                const plusBtn = document.createElement('button');
+                plusBtn.className = 'tweak-btn';
+                plusBtn.style.backgroundImage = `url('${plusIcon}')`;
+                plusBtn.setAttribute('aria-label', `Increase ${channel.toUpperCase()}`);
+                plusBtn.onclick = () => smartTweakColor(colorInput, channel, 5);
+
+                group.appendChild(minusBtn);
+                group.appendChild(label);
+                group.appendChild(plusBtn);
+                tweakContainer.appendChild(group);
+            });
+        }
+        
+        function smartTweakColor(colorInput, channel, amount) {
+            const otherColorInput = colorInput === fgColorInput ? bgColorInput : fgColorInput;
+            let tweakedRgb = hexToRgba(colorInput.value);
+            if (!tweakedRgb) return;
+
+            tweakedRgb[channel] = Math.max(0, Math.min(255, tweakedRgb[channel] + amount));
+            const tweakedHex = rgbToHex(tweakedRgb.r, tweakedRgb.g, tweakedRgb.b);
+            const otherHex = otherColorInput.value;
+            const otherRgb = hexToRgba(otherHex);
+            if (!otherRgb) return;
+            
+            const currentContrast = getContrast(tweakedRgb, otherRgb);
+            
+            const finalHex = currentContrast >= tweakTargetContrast ? tweakedHex : adjustLuminance(tweakedHex, tweakTargetContrast, otherHex);
+
+            colorInput.value = finalHex;
+            updateUI();
+        }
+
+        function findPassingColor(startRgb, mixerRgb, targetContrast, otherRgb) {
+            let newRgb = { ...startRgb };
+            for (let i = 0; i <= 100; i++) {
+                const mixPercent = i / 100.0;
+                newRgb.r = Math.round(startRgb.r * (1 - mixPercent) + mixerRgb.r * mixPercent);
+                newRgb.g = Math.round(startRgb.g * (1 - mixPercent) + mixerRgb.g * mixPercent);
+                newRgb.b = Math.round(startRgb.b * (1 - mixPercent) + mixerRgb.b * mixPercent);
+                if (getContrast(newRgb, otherRgb) >= targetContrast) {
+                    return rgbToHex(newRgb.r, newRgb.g, newRgb.b);
+                }
+            }
+            return rgbToHex(newRgb.r, newRgb.g, newRgb.b);
+        }
+
+        function adjustLuminance(hexWithAlpha, targetContrast, otherHexWithAlpha) {
+            const otherRgba = hexToRgba(otherHexWithAlpha);
+            const colorRgba = hexToRgba(hexWithAlpha);
+            if (!otherRgba || !colorRgba) return "#FF0000";
+
+            const blendedColorRgb = blendRgb(colorRgba, otherRgba);
+            const otherRgb = {r: otherRgba.r, g: otherRgba.g, b: otherRgba.b};
+
+            if (getContrast(blendedColorRgb, otherRgb) >= targetContrast) {
+                return rgbToHex(blendedColorRgb.r, blendedColorRgb.g, blendedColorRgb.b);
+            }
+
+            const otherLuminance = getLuminance(otherRgb.r, otherRgb.g, otherRgb.b);
+            const startRgb = blendedColorRgb;
+            
+            const colorLuminance = getLuminance(startRgb.r, startRgb.g, startRgb.b);
+            const shouldLighten = colorLuminance > otherLuminance; // Corrected logic
+            
+            const firstTryMixer = shouldLighten ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
+            const firstTryResult = findPassingColor(startRgb, firstTryMixer, targetContrast, otherRgb);
+            if (getContrast(hexToRgba(firstTryResult), otherRgb) >= targetContrast) {
+                return firstTryResult;
+            }
+            
+            const secondTryMixer = !shouldLighten ? { r: 255, g: 255, b: 255 } : { r: 0, g: 0, b: 0 };
+            return findPassingColor(startRgb, secondTryMixer, targetContrast, otherRgb);
+        }
+        
+        function generateGradientStopsFromImageData(fgRgba, pixelData) {
+            let colors = [];
+            for (let i = 0; i < pixelData.length; i += 4) {
+                 const bgPixelRgb = { r: pixelData[i], g: pixelData[i + 1], b: pixelData[i + 2] };
+                 colors.push(bgPixelRgb);
+            }
+            
+            const uniqueColors = [...new Map(colors.map(c => [rgbToHex(c.r, c.g, c.b), c])).values()];
+            
+            const sortedColors = uniqueColors.map(bgRgb => ({
+                rgb: bgRgb,
+                lum: getLuminance(bgRgb.r, bgRgb.g, bgRgb.b)
+            })).sort((a, b) => a.lum - b.lum);
+
+            
+            let stops = new Set();
+            const stopCount = 8;
+            if (sortedColors.length <= stopCount) {
+                stops = new Set(sortedColors);
+            } else {
+                for (let i = 0; i < stopCount; i++) {
+                    const index = Math.floor(i * ((sortedColors.length - 1) / (stopCount - 1)));
+                    stops.add(sortedColors[index]);
+                }
+            }
+            
+            let finalStops = Array.from(stops).sort((a,b) => a.lum - b.lum);
+
+            let result = [];
+            while(finalStops.length > 0) {
+                result.push(finalStops.shift()); // darkest
+                if (finalStops.length > 0) {
+                    result.push(finalStops.pop()); // lightest
+                }
+            }
+            
+            return result.map(c => rgbToHex(c.rgb.r, c.rgb.g, c.rgb.b));
+        }
+
+        // --- INITIAL RUN ---
+        const upArrowIcon = `data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZHRoPSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiMxRjI5MzciIHN0cm9rZS13aWR0aD0iMi41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0xMiAxOVY1TTUgMTJsNy03IDcgNyIvPjwvc3ZnPg==`;
+        const downArrowIcon = `data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZHRoPSIyMCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IiMxRjI5MzciIHN0cm9rZS13aWR0aD0iMi41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik0xMiA1djE0TTE5IDEybC03IDctNy03Ii8+PC9zdmc+`;
+        scrollUpBtn.style.backgroundImage = `url('${upArrowIcon}')`;
+        scrollDownBtn.style.backgroundImage = `url('${downArrowIcon}')`;
+
+        createTweakControls(document.getElementById('fg-tweak-controls'), fgColorInput);
+        createTweakControls(document.getElementById('bg-tweak-controls'), bgColorInput);
+        updateUI();
+        resizeObserver = new ResizeObserver(updateScrollButtonsVisibility);
+        resizeObserver.observe(checkerBody);
+    };
+
+    (function() {
+        const functionString = bookmarkletFunction.toString();
+        const code = `javascript:(${encodeURIComponent(functionString)})();`;
+        document.getElementById('bookmarklet-link').href = code;
+        document.getElementById('bookmarklet-code').value = code;
+    })();
+})();
+</script>
+</body>
+</html>
